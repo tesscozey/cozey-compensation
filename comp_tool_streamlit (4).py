@@ -596,6 +596,70 @@ render_html("""
 
 
 # ============================================================
+# PASSWORD GATE
+# ============================================================
+# The password lives in Streamlit's secrets manager — NOT in this code,
+# NOT in the GitHub repo. To set or change it:
+#   1. Go to share.streamlit.io and open this app
+#   2. Click ⋮ → Settings → Secrets
+#   3. Add a line: APP_PASSWORD = "your-password-here"
+#   4. Save — the app reloads automatically
+def check_password() -> bool:
+    """Returns True only if the user has entered the correct password."""
+    # Already authenticated this session — let them through
+    if st.session_state.get("authenticated", False):
+        return True
+
+    # Get the expected password from Streamlit secrets
+    try:
+        expected = st.secrets["APP_PASSWORD"]
+    except (KeyError, FileNotFoundError):
+        st.error(
+            "⚠️ Password not configured. App owner: go to ⋮ → Settings → Secrets "
+            "and add `APP_PASSWORD = \"your-password\"`."
+        )
+        return False
+
+    # Render the password screen
+    render_html("""
+        <div style="max-width:440px;margin:80px auto 0 auto;text-align:center;">
+            <div class="font-mono" style="font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:var(--ink-muted);margin-bottom:8px;">
+                Cozey · Customer Happiness
+            </div>
+            <h1 class="font-display" style="margin:0 0 12px 0;font-size:36px;font-weight:500;letter-spacing:-0.02em;font-style:italic;line-height:1;">
+                Compensation <span style="font-style:normal;font-weight:400;">Guide</span>
+            </h1>
+            <p style="color:var(--ink-muted);font-size:14px;margin:0 0 32px 0;line-height:1.5;">
+                Internal tool. Enter the team password to continue.
+            </p>
+        </div>
+    """)
+
+    # Center the input using a 3-column layout
+    col_l, col_c, col_r = st.columns([1, 2, 1])
+    with col_c:
+        entered = st.text_input(
+            "Password",
+            type="password",
+            label_visibility="collapsed",
+            placeholder="Password",
+            key="pw_input",
+        )
+        if entered:
+            if entered == expected:
+                st.session_state.authenticated = True
+                st.rerun()
+            else:
+                st.error("Incorrect password.")
+
+    return False
+
+
+if not check_password():
+    st.stop()
+
+
+# ============================================================
 # SESSION STATE — track which path is selected
 # ============================================================
 if "selected_path" not in st.session_state:
