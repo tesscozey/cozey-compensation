@@ -329,32 +329,78 @@ SCENARIOS = {
 }
 
 
+GIFT_CARD_UPLIFT = 1.25  # Gift card = cash refund × 1.25 (25% bump)
+
+
+def gift_card_amount(cash_amount: float) -> int:
+    """Convert a cash refund amount into the equivalent gift card offer.
+    Always rounds UP to the nearest $5 so the customer gets at least the
+    full 25% uplift, never less."""
+    if not cash_amount:
+        return 0
+    raw = cash_amount * GIFT_CARD_UPLIFT
+    return int(((raw + 4.999) // 5) * 5)
+
+
+def round_to_five(n: float) -> int:
+    """Round a cash refund to the nearest $5. Ties go DOWN (e.g., $82.50 → $80)
+    to keep offers conservative. Examples: $82 → $80, $83 → $85, $87 → $85."""
+    if not n:
+        return 0
+    # Subtract a tiny epsilon so .5 cases round down instead of up
+    return int(round((n - 0.01) / 5) * 5)
+
+
 def compute_recommendation(path_key: str, effort_key: str, order_value: float) -> dict:
     path = PATHS[path_key]
     tier = tier_for(order_value)
     sev = EFFORT[effort_key]
 
     start_pct = max(0, tier["ambassador"] * sev["mult"])
-    dollar_amount = round((start_pct / 100) * order_value)
+    dollar_amount = round_to_five((start_pct / 100) * order_value)
 
-    approval, approval_color = "Ambassador", "sage"
+    # Three-tier approval model:
+    #   - Ambassador: self-serve up to their cap
+    #   - TL/Manager OK: verbal heads-up only — they just need to know
+    #   - TL/Manager Approval: formal approval required for 25% exceptional tier
+    approval, approval_color, approval_note = "Ambassador", "sage", "Self-serve. No sign-off needed."
     if start_pct > tier["ambassador"]:
-        approval, approval_color = "TL / Manager", "amber"
+        approval, approval_color = "TL / Manager OK", "amber"
+        approval_note = "Quick verbal heads-up to TL or manager on shift before quoting."
     if start_pct > tier["mgr"]:
-        approval, approval_color = "TL / Manager — EXCEPTIONAL", "rust"
+        approval, approval_color = "TL / Manager Approval", "rust"
+        approval_note = "Formal approval required. TL or manager must sign off before quoting."
+
+    amb_dollar = round_to_five((tier["ambassador"] / 100) * order_value)
+    mgr_dollar = round_to_five((tier["mgr"] / 100) * order_value)
+    exc_dollar = round_to_five(0.25 * order_value)
 
     return {
         "pct": start_pct,
         "dollar": dollar_amount,
+        "gift_card": gift_card_amount(dollar_amount),
         "tier": tier,
         "sev": sev,
         "path": path,
         "approval": approval,
         "approval_color": approval_color,
+        "approval_note": approval_note,
         "ceilings": {
-            "ambassador":  {"pct": tier["ambassador"], "dollar": round((tier["ambassador"] / 100) * order_value)},
-            "mgr":         {"pct": tier["mgr"],        "dollar": round((tier["mgr"] / 100) * order_value)},
-            "exceptional": {"pct": 25,                 "dollar": round(0.25 * order_value)},
+            "ambassador":  {
+                "pct": tier["ambassador"],
+                "dollar": amb_dollar,
+                "gift_card": gift_card_amount(amb_dollar),
+            },
+            "mgr": {
+                "pct": tier["mgr"],
+                "dollar": mgr_dollar,
+                "gift_card": gift_card_amount(mgr_dollar),
+            },
+            "exceptional": {
+                "pct": 25,
+                "dollar": exc_dollar,
+                "gift_card": gift_card_amount(exc_dollar),
+            },
         },
     }
 
@@ -425,6 +471,32 @@ render_html("""
     /* Result block */
     .cz-result-label { font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--ink-muted); margin-bottom: 12px; }
     .cz-result-headline { font-family: 'Fraunces', Georgia, serif; font-size: 56px; line-height: 1; font-weight: 500; letter-spacing: -0.03em; color: var(--ink); margin: 0; }
+
+    /* Offer pair — gift card lead, refund alternative */
+    .cz-offer-pair { display: grid; grid-template-columns: 1fr auto 1fr; gap: 14px; align-items: stretch; margin: 12px 0 4px 0; }
+    .cz-offer { padding: 16px 18px; border-radius: 4px; }
+    .cz-offer-primary { background: var(--sage-bg); border: 1px solid var(--sage); }
+    .cz-offer-secondary { background: var(--paper); border: 1px solid var(--line); }
+    .cz-offer-tag { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-muted); margin-bottom: 6px; }
+    .cz-offer-primary .cz-offer-tag { color: var(--sage); font-weight: 600; }
+    .cz-offer-amount { font-family: 'Fraunces', Georgia, serif; font-size: 38px; line-height: 1; font-weight: 500; letter-spacing: -0.02em; color: var(--ink); }
+    .cz-offer-divider { display: flex; align-items: center; font-family: 'Fraunces', Georgia, serif; font-style: italic; color: var(--ink-muted); font-size: 16px; }
+
+    /* Approval note */
+    .cz-approval-note { font-size: 12.5px; color: var(--ink-muted); line-height: 1.5; margin-top: 10px; padding-left: 2px; font-style: italic; }
+
+    /* Ceiling secondary text (refund amount alongside gift card) */
+    .cz-ceiling-secondary { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--ink-muted); font-weight: 400; }
+
+    /* Tier explanation rows in the Reference table */
+    .cz-tier-note { display: grid; grid-template-columns: 180px 1fr; gap: 16px; padding: 12px 16px; background: var(--paper-raised); border-left: 3px solid; border-radius: 2px; font-size: 13px; line-height: 1.5; color: var(--ink-soft); }
+    .cz-tier-note-sage { border-left-color: var(--sage); }
+    .cz-tier-note-amber { border-left-color: var(--amber); }
+    .cz-tier-note-rust { border-left-color: var(--rust); }
+    .cz-tier-note-label { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink); font-weight: 600; }
+    .cz-tier-note-sage .cz-tier-note-label { color: var(--sage); }
+    .cz-tier-note-amber .cz-tier-note-label { color: var(--amber); }
+    .cz-tier-note-rust .cz-tier-note-label { color: var(--rust); }
     .cz-result-pct { font-size: 22px; font-style: italic; font-weight: 400; color: var(--ink-muted); margin-left: 12px; }
 
     /* Badges */
@@ -753,7 +825,7 @@ with tab_decide:
                 <div class="cz-principle-num">03</div>
                 <div>
                     <div class="cz-principle-title">25% is exceptional — never routine.</div>
-                    <div class="cz-principle-body">On a $3,000 order, 25% is <strong style="color:var(--rust)">$750</strong>. Ambassadors can self-serve up to 15% on most orders; anything more requires TL/Manager sign-off. 25% is reserved for catastrophic failures or small orders where the dollar amount stays low.</div>
+                    <div class="cz-principle-body">On a $3,000 order, 25% is <strong style="color:var(--rust)">$750</strong>. Ambassadors self-serve up to 15% on most orders. Above that, a quick verbal OK from a TL or manager is enough — until you hit the 25% exceptional tier, which only a TL or manager can actually authorize.</div>
                 </div>
             </div>
             <div class="cz-principle">
@@ -761,6 +833,13 @@ with tab_decide:
                 <div>
                     <div class="cz-principle-title">Goodwill ≠ default.</div>
                     <div class="cz-principle-body">Compensation is triggered by preventable friction on our side, not by customer displeasure alone.</div>
+                </div>
+            </div>
+            <div class="cz-principle">
+                <div class="cz-principle-num">05</div>
+                <div>
+                    <div class="cz-principle-title">Lead with gift cards.</div>
+                    <div class="cz-principle-body">Always offer the gift card amount first — it's <strong>25% higher</strong> than the cash equivalent, more appetizing for the customer, and keeps value with Cozey. Cash refund stays available as the alternative.</div>
                 </div>
             </div>
         </div>
@@ -817,7 +896,7 @@ with tab_decide:
 
             # Order value
             ov = st.number_input(
-                "Order value (pre-tax, USD)",
+                "Order value (pre-tax)",
                 min_value=0,
                 value=int(st.session_state.order_value),
                 step=50,
@@ -842,47 +921,59 @@ with tab_decide:
             </div>
             """)
 
-            # Result headline
+            # Result headline — lead with gift card, show refund as alternative
             render_html(f"""
             <hr style="border:none;border-top:1px dashed var(--line-strong);margin:0 0 20px 0;">
-            <div class="cz-result-label">Recommended starting offer</div>
-            <div class="cz-result-headline">${result['dollar']:,}<span class="cz-result-pct">{result['pct']:.1f}%</span></div>
-            <div>
+            <div class="cz-result-label">Recommended offer · {result['pct']:.1f}%</div>
+            <div class="cz-offer-pair">
+                <div class="cz-offer cz-offer-primary">
+                    <div class="cz-offer-tag">Lead with this · Gift card</div>
+                    <div class="cz-offer-amount">${result['gift_card']:,}</div>
+                </div>
+                <div class="cz-offer-divider">or</div>
+                <div class="cz-offer cz-offer-secondary">
+                    <div class="cz-offer-tag">Alternative · Cash refund</div>
+                    <div class="cz-offer-amount">${result['dollar']:,}</div>
+                </div>
+            </div>
+            <div style="margin-top:14px;">
                 <span class="cz-badge cz-badge-{result['approval_color']}">{result['approval']}</span>
                 <span class="cz-badge cz-badge-{result['sev']['color']}">{result['sev']['label']} effort</span>
             </div>
+            <div class="cz-approval-note">{result['approval_note']}</div>
             """)
 
-            # Ceilings grid
+            # Ceilings grid — show gift card AND refund for each tier
             ceilings_html = f"""
             <div style="margin-top:24px;padding:16px 18px;background:var(--paper);border:1px solid var(--line);border-radius:3px;">
                 <div class="cz-result-label" style="margin-bottom:12px;">Ceilings for this order value</div>
                 <div class="cz-ceiling-grid">
                     <div class="cz-ceiling ceil-sage">
                         <div class="cz-ceiling-label">Ambassador</div>
-                        <div class="cz-ceiling-dollar">${result['ceilings']['ambassador']['dollar']:,}</div>
-                        <div class="cz-ceiling-pct">{result['ceilings']['ambassador']['pct']}% max</div>
+                        <div class="cz-ceiling-dollar">${result['ceilings']['ambassador']['gift_card']:,} <span class="cz-ceiling-secondary">/ ${result['ceilings']['ambassador']['dollar']:,}</span></div>
+                        <div class="cz-ceiling-pct">{result['ceilings']['ambassador']['pct']}% max · GC / refund</div>
                     </div>
                     <div class="cz-ceiling ceil-amber">
-                        <div class="cz-ceiling-label">TL / Manager</div>
-                        <div class="cz-ceiling-dollar">${result['ceilings']['mgr']['dollar']:,}</div>
-                        <div class="cz-ceiling-pct">{result['ceilings']['mgr']['pct']}% max</div>
+                        <div class="cz-ceiling-label">TL or Mgr OK</div>
+                        <div class="cz-ceiling-dollar">${result['ceilings']['mgr']['gift_card']:,} <span class="cz-ceiling-secondary">/ ${result['ceilings']['mgr']['dollar']:,}</span></div>
+                        <div class="cz-ceiling-pct">{result['ceilings']['mgr']['pct']}% max · verbal OK</div>
                     </div>
                     <div class="cz-ceiling ceil-rust exception">
-                        <div class="cz-ceiling-label">Exceptional</div>
-                        <div class="cz-ceiling-dollar">${result['ceilings']['exceptional']['dollar']:,}</div>
-                        <div class="cz-ceiling-pct">{result['ceilings']['exceptional']['pct']}% max</div>
+                        <div class="cz-ceiling-label">TL or Mgr Approval</div>
+                        <div class="cz-ceiling-dollar">${result['ceilings']['exceptional']['gift_card']:,} <span class="cz-ceiling-secondary">/ ${result['ceilings']['exceptional']['dollar']:,}</span></div>
+                        <div class="cz-ceiling-pct">{result['ceilings']['exceptional']['pct']}% max · approval needed</div>
                     </div>
                 </div>
             """
 
             if st.session_state.order_value >= 2500:
-                exc_dollar = round(0.25 * st.session_state.order_value)
+                exc_dollar = round_to_five(0.25 * st.session_state.order_value)
+                exc_gc = gift_card_amount(exc_dollar)
                 ceilings_html += f"""
                 <div class="cz-warning">
                     <span class="cz-warning-icon">⚠</span>
                     <div class="cz-warning-text">
-                        <strong>High-value order.</strong> 25% on this order is <strong>${exc_dollar:,}</strong>. Reserved for catastrophic failure with TL/Manager sign-off — never as a goodwill default.
+                        <strong>High-value order.</strong> 25% on this order is <strong>${exc_dollar:,}</strong> refund (or <strong>${exc_gc:,}</strong> gift card). Only TL or manager can authorize this tier — formal approval required, never a goodwill default.
                     </div>
                 </div>
                 """
@@ -903,7 +994,7 @@ with tab_scenarios:
     <div class="cz-info" style="margin-bottom:28px;">
         <span class="cz-info-icon">ℹ</span>
         <div>
-            Most documented scenarios resolve <strong>without compensation</strong> — the resolution is education, a free hardware box, or a free defect replacement. Use the generic calculator only for cases not covered here, or to size goodwill where a playbook says "consider goodwill in line with the guide."
+            Most documented scenarios resolve <strong>without compensation</strong> — the resolution is education, a free hardware box, or a free defect replacement. Where a scenario specifies a fixed dollar amount (like the $150 gift card / $100 refund pairing), use the documented figure as-is — it's already calibrated for that situation and replaces the standard calculator output.
         </div>
     </div>
     """)
@@ -1010,7 +1101,7 @@ with tab_reference:
 
     # Caps table
     render_html('<div class="cz-section-label">Approval caps by order value</div>')
-    render_html('<div class="cz-section-sub">Percentages compress as order value grows — 25% becomes exceptional at AOV.</div>')
+    render_html('<div class="cz-section-sub">Three tiers of authorization. Higher tiers require sign-off — see notes below the table.</div>')
 
     table_rows = "".join([
         f"<tr><td><strong>{t['label']}</strong></td><td class='mono'>{t['ambassador']}%</td><td class='mono'>{t['mgr']}%</td><td class='exc-cell'>25%</td></tr>"
@@ -1022,16 +1113,30 @@ with tab_reference:
             <tr>
                 <th>Order value</th>
                 <th>Ambassador</th>
-                <th>TL / Manager</th>
-                <th class="exc">Exceptional</th>
+                <th>TL or Mgr OK</th>
+                <th class="exc">TL or Mgr Approval</th>
             </tr>
         </thead>
         <tbody>{table_rows}</tbody>
     </table>
-    <div class="cz-info">
+    <div style="margin-top:14px;display:grid;gap:10px;">
+        <div class="cz-tier-note cz-tier-note-sage">
+            <span class="cz-tier-note-label">Ambassador</span>
+            <span>Self-serve. No sign-off needed. Quote directly to the customer.</span>
+        </div>
+        <div class="cz-tier-note cz-tier-note-amber">
+            <span class="cz-tier-note-label">TL / Manager OK</span>
+            <span>Verbal heads-up to a TL or manager on shift before quoting. They just need to know it's happening — no formal approval step.</span>
+        </div>
+        <div class="cz-tier-note cz-tier-note-rust">
+            <span class="cz-tier-note-label">TL / Manager Approval</span>
+            <span>The 25% exceptional tier. <strong>Only a TL or manager can authorize this.</strong> Formal sign-off required before quoting — never an ambassador's call.</span>
+        </div>
+    </div>
+    <div class="cz-info" style="margin-top:14px;">
         <span class="cz-info-icon">ℹ</span>
         <div>
-            Old matrix: flat 25% agent cap at all order values, no escalation needed. On a $3,000 order that's <strong>$750</strong> given without approval. New matrix: Ambassadors self-serve up to <strong>$450</strong> (15%) on AOV orders or full <strong>25%</strong> on small orders under $500. Anything beyond requires TL/Manager sign-off with real justification.
+            Gift cards are always preferred over cash refunds — when both are offered, the gift card amount is <strong>25% higher</strong> than the equivalent refund (e.g., $200 refund = $250 gift card).
         </div>
     </div>
     """)
