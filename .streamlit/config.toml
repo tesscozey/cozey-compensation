@@ -1,0 +1,16 @@
+[theme]
+# Force light theme for all users — overrides their system/browser preference.
+# Without this, users on dark mode see broken styling because Streamlit's
+# internal widget states pull from the active base theme.
+base = "light"
+primaryColor = "#2c4a3e"
+backgroundColor = "#faf8f3"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#1a1a1a"
+font = "sans serif"
+
+[client]
+# Hide the deploy/share/menu buttons so the app looks like a clean tool,
+# not a dev preview.
+toolbarMode = "minimal"
+showErrorDetails = false
